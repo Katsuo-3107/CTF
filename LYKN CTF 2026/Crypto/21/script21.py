@@ -12,7 +12,7 @@ def get_a(t, m):
 
 def solve():
     # Connect to the target server
-    host, port = '51.79.140.18', 13470
+    host, port = '<host>', 0  # server expired; set host and port
     conn = remote(host, port)
     
     # Receive output until the list of numbers begins

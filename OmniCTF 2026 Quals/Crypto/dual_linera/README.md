@@ -1,28 +1,29 @@
-# Dual Modulus LWE - Cryptography Writeup
-Tool: SageMath, Python 3, LLL Algorithm
+# Dual Modulus LWE
 
-Flag: **flag{d4u1_m0du1u5_1w3_c0ll4p535_t0_hnp!}**
+**Event:** OmniCTF 2026 Quals · **Category:** Cryptography · **Tools:** SageMath, Python 3, LLL
+
+**Flag:** `flag{d4u1_m0du1u5_1w3_c0ll4p535_t0_hnp!}`
 
 ---
 
-## 1. Phân Tích Cấu Trúc & Logic Mã Nguồn
+## 1. Source analysis
 
-Đầu tiên, phân tích mã nguồn `challenge.py` (hoặc `main.sage`) để xác định cơ chế khởi tạo tham số, quy trình tạo dữ liệu kiểm thử (samples) và cách thức mã hóa Flag.
+First I read `challenge.py` (or `main.sage`) to understand how the parameters are generated, how samples are produced, and how the flag is encrypted.
 
-Tóm tắt các tham số chính của hệ thống:
+Key parameters:
 
-- **Định dạng dữ liệu:** JSON chứa các giá trị số nguyên lớn.
-- **SECRET_BITS:** $96$ bits (Khóa bí mật $s$ nằm trong khoảng $[2^{95}, 2^{96})$).
-- **E_BITS:** $176$ bits (Sai số $e$ nằm trong khoảng $[0, 2^{176})$).
-- **SAMPLE_COUNT:** $18$ mẫu dữ liệu.
-- **Số dư Modulus ($q_1, q_2$):** Hai số nguyên tố ngẫu nhiên khác nhau:
-  - $q_1  pprox 2^{180}$ (180 bits)
-  - $q_2  pprox 2^{181}$ (181 bits)
-- **Cơ chế mã hóa Flag:** Sử dụng `SHA-256(secret)` để tạo key, sau đó tạo keystream bằng `SHAKE-256` và thực hiện XOR với Flag nguyên bản.
+- **Data format:** JSON with large integers.
+- **`SECRET_BITS`:** 96 bits (secret $s \in [2^{95}, 2^{96})$).
+- **`E_BITS`:** 176 bits (error $e \in [0, 2^{176})$).
+- **`SAMPLE_COUNT`:** 18 samples.
+- **Moduli:** two different random primes:
+  - $q_1 \approx 2^{180}$ (180 bits)
+  - $q_2 \approx 2^{181}$ (181 bits)
+- **Flag encryption:** the key is `SHA-256(secret)`, a keystream is generated with `SHAKE-256`, and it is XORed with the plaintext flag.
 
-### Phân Tích Chi Tiết Vòng Lặp Tạo Sample
+### How a sample is generated
 
-Trong hàm `make_instance()`, mỗi mẫu (sample) thứ $i$ được tạo ra bằng đoạn mã:
+In `make_instance()`, the $i$-th sample is created as:
 
 ```python
 a1 = ZZ.random_element(1, q1)
@@ -36,108 +37,91 @@ samples.append({
 })
 ```
 
-Biểu diễn dưới dạng hệ phương trình đồng dư:
+As congruences:
 
-$$y_{1, i} \equiv a_{1, i} \cdot s + e_i \pmod{q_1}$$
-$$y_{2, i} \equiv a_{2, i} \cdot s + e_i \pmod{q_2}$$
+$$y_{1,i} \equiv a_{1,i} \cdot s + e_i \pmod{q_1}$$
+$$y_{2,i} \equiv a_{2,i} \cdot s + e_i \pmod{q_2}$$
 
-### Nhận xét
+### Observations
 
-Từ kết quả phân tích có thể đưa ra một số nhận xét quan trọng:
-
-- Đây là một bài toán dạng **Learning With Errors (LWE)** biến thể hai modulus.
-- **Lỗ hổng cốt lõi:** Trong cùng một sample $i$, giá trị lỗi $e_i$ được **dùng chung** cho cả hai phương trình $y_{1, i}$ và $y_{2, i}$.
-- **Kích thước Lỗi $e_i$ rất nhỏ:** $e_i < 2^{176}$, trong khi $q_1  pprox 2^{180}$ và $q_2  pprox 2^{181}$. Điều này có nghĩa là bản thân giá trị $e_i$ khi đứng một mình chưa đủ lớn để bị tràn số dư (wrap-around) theo $q_1$ hay $q_2$.
-- Số lượng sample cung cấp ($18$ mẫu) là quá đủ để triệt tiêu nhiễu và khôi phục lại giá trị $s$ ($96$ bits) bằng phương pháp **Lattice Reduction (LLL)**.
+- This is a **Learning With Errors (LWE)** variant with two moduli.
+- **The core flaw:** within one sample, the same error $e_i$ is **shared** by both equations.
+- **The error is small:** $e_i < 2^{176}$ while $q_1 \approx 2^{180}$ and $q_2 \approx 2^{181}$, so $e_i$ alone never wraps around either modulus.
+- 18 samples are more than enough to cancel the noise and recover the 96-bit $s$ with **lattice reduction (LLL)**.
 
 ---
 
-## 2. Phân Tích Lỗ Hổng Cryptographic & Biến Đổi Toán Học
+## 2. Reducing it to a Hidden Number Problem
 
-### Bước 1: Biểu diễn phương trình trên tập số nguyên $\mathbb{Z}$
+### Step 1: lift the equations to $\mathbb{Z}$
 
-Bản chất của phép chia lấy phần dư modulo $q$ là tồn tại các số nguyên thương $k_1, k_2$ sao cho:
+By definition of the modulus there are integers $k_1, k_2$ with
 
-$$a_{1, i} \cdot s + e_i = y_{1, i} + k_{1, i} \cdot q_1 \implies e_i = y_{1, i} + k_{1, i} \cdot q_1 - a_{1, i} \cdot s$$
+$$e_i = y_{1,i} + k_{1,i} \cdot q_1 - a_{1,i} \cdot s \qquad e_i = y_{2,i} + k_{2,i} \cdot q_2 - a_{2,i} \cdot s$$
 
-$$a_{2, i} \cdot s + e_i = y_{2, i} + k_{2, i} \cdot q_2 \implies e_i = y_{2, i} + k_{2, i} \cdot q_2 - a_{2, i} \cdot s$$
+Since $e_i$ is identical in both, set the right-hand sides equal:
 
-Do $e_i$ ở hai phương trình là **hoàn toàn giống nhau**, ta cân bằng hai biểu thức:
+$$y_{1,i} + k_{1,i} q_1 - a_{1,i} s = y_{2,i} + k_{2,i} q_2 - a_{2,i} s$$
 
-$$y_{1, i} + k_{1, i} \cdot q_1 - a_{1, i} \cdot s = y_{2, i} + k_{2, i} \cdot q_2 - a_{2, i} \cdot s$$
+Collect the terms with $s$ and $y$ on the left:
 
-Chuyển các biến chứa $s$ và $y$ sang vế trái:
+$$(a_{1,i} - a_{2,i}) \cdot s - (y_{1,i} - y_{2,i}) = k_{2,i} q_2 - k_{1,i} q_1$$
 
-$$(a_{1, i} - a_{2, i}) \cdot s - (y_{1, i} - y_{2, i}) = k_{2, i} \cdot q_2 - k_{1, i} \cdot q_1$$
+### Step 2: eliminate $k_{1,i}$ by working mod $q_1$
 
-### Bước 2: Triệt tiêu $k_{1, i}$ bằng cách lấy Modulo $q_1$
+$$(a_{1,i} - a_{2,i}) \cdot s - (y_{1,i} - y_{2,i}) \equiv k_{2,i} \cdot q_2 \pmod{q_1}$$
 
-Xét phương trình trên theo Modulo $q_1$:
+Because $q_1$ and $q_2$ are coprime, $q_2^{-1} \bmod q_1$ exists. Multiply both sides by it:
 
-$$(a_{1, i} - a_{2, i}) \cdot s - (y_{1, i} - y_{2, i}) \equiv k_{2, i} \cdot q_2 \pmod{q_1}$$
+$$\Big((a_{1,i} - a_{2,i})\, q_2^{-1}\Big) \cdot s - \Big((y_{1,i} - y_{2,i})\, q_2^{-1}\Big) \equiv k_{2,i} \pmod{q_1}$$
 
-Vì $q_1$ và $q_2$ là hai số nguyên tố cùng nhau, $q_2$ luôn có nghịch đảo nhân $q_2^{-1} \pmod{q_1}$. Nhân cả 2 vế với $q_2^{-1} \pmod{q_1}$:
+Define
 
-$$\left( (a_{1, i} - a_{2, i}) \cdot q_2^{-1} 
-ight) \cdot s - \left( (y_{1, i} - y_{2, i}) \cdot q_2^{-1} 
-ight) \equiv k_{2, i} \pmod{q_1}$$
+- $A_i = (a_{1,i} - a_{2,i}) \cdot q_2^{-1} \bmod q_1$
+- $B_i = (y_{1,i} - y_{2,i}) \cdot q_2^{-1} \bmod q_1$
 
-Đặt:
-- $A_i = (a_{1, i} - a_{2, i}) \cdot q_2^{-1} \pmod{q_1}$
-- $B_i = (y_{1, i} - y_{2, i}) \cdot q_2^{-1} \pmod{q_1}$
+which gives
 
-Ta thu được hệ phương trình đồng dư:
+$$A_i \cdot s - B_i \equiv k_{2,i} \pmod{q_1}$$
 
-$$A_i \cdot s - B_i \equiv k_{2, i} \pmod{q_1}$$
+### Step 3: bound $k_{2,i}$
 
-### Bước 3: Đánh giá biên của $k_{2, i}$
+$$k_{2,i} = \left\lfloor \frac{a_{2,i} \cdot s + e_i}{q_2} \right\rfloor$$
 
-Ta cần xác định độ lớn của $k_{2, i}$:
+With $a_{2,i} < q_2$, $s < 2^{96}$ and $e_i < 2^{176}$:
 
-$$k_{2, i} = \left\lfloor rac{a_{2, i} \cdot s + e_i}{q_2} 
-ight
-floor$$
+$$a_{2,i}\, s + e_i < q_2 \cdot 2^{96} + 2^{176} < q_2 \cdot (2^{96} + 1)$$
 
-Do $a_{2, i} < q_2$, $s < 2^{96}$, và $e_i < 2^{176}$:
+so $0 \le k_{2,i} \le 2^{96}$.
 
-$$a_{2, i} \cdot s + e_i < q_2 \cdot 2^{96} + 2^{176} < q_2 \cdot 2^{96} + q_2 = q_2 (2^{96} + 1)$$
-
-Suy ra:
-
-$$0 \le k_{2, i} \le 2^{96}$$
-
-Giá trị $k_{2, i} \le 2^{96}$ là **cực kỳ nhỏ** so với $q_1  pprox 2^{180}$. Bài toán ban đầu đã được đưa thành công về dạng **Hidden Number Problem (HNP)**.
+That is **tiny** compared to $q_1 \approx 2^{180}$. The problem is now a textbook **Hidden Number Problem (HNP)**.
 
 ---
 
-## 3. Dựng Lưới (Lattice Construction) & Giải Bằng LLL
+## 3. Lattice construction and LLL
 
-Để tìm $s$ và các $k_{2, i}$, ta xây dựng một ma trận lưới $M$ kích thước $(N + 2) 	imes (N + 2)$ với $N = 18$:
+For $N = 18$ samples, build the $(N+2) \times (N+2)$ lattice basis (this is the row order used in the script):
 
-$$M =  egin{pmatrix}
-1 & 0 & A_1 & A_2 & \dots & A_N \
-0 & W & -B_1 & -B_2 & \dots & -B_N \
-0 & 0 & q_1 & 0 & \dots & 0 \
-0 & 0 & 0 & q_1 & \dots & 0 \
- dots &  dots &  dots &  dots & \ddots &  dots \
-0 & 0 & 0 & 0 & \dots & q_1
+$$M = \begin{pmatrix}
+1 & 0 & A_1 & A_2 & \cdots & A_N \\
+0 & 0 & q_1 & 0 & \cdots & 0 \\
+0 & 0 & 0 & q_1 & \cdots & 0 \\
+\vdots & \vdots & \vdots & \vdots & \ddots & \vdots \\
+0 & 0 & 0 & 0 & \cdots & q_1 \\
+0 & W & -B_1 & -B_2 & \cdots & -B_N
 \end{pmatrix}$$
 
-Trong đó $W = 2^{96}$ là trọng số (weight) dùng để cân bằng độ lớn giữa thành phần hằng số $1$ và các giá trị $k_{2, i}$.
+with $W = 2^{96}$ a weight that balances the constant column against the $k_{2,i}$ values.
 
-Xét vector hệ số $v = (s, 1, m_1, m_2, \dots, m_N) \in \mathbb{Z}^{N+2}$, với $m_i$ là các số nguyên thỏa mãn $A_i s - B_i + m_i q_1 = k_{2, i}$.
+Take the coefficient vector $v = (s, m_1, \dots, m_N, 1)$, where each $m_i$ satisfies $A_i s - B_i + m_i q_1 = k_{2,i}$. Then
 
-Khi nhân $v$ với ma trận $M$, ta thu được vector nằm trong lưới:
+$$v \cdot M = \big(s,\; W,\; k_{2,1},\; k_{2,2},\; \dots,\; k_{2,N}\big)$$
 
-$$v \cdot M = \Big( s, \; W, \; k_{2, 1}, \; k_{2, 2}, \; \dots, \; k_{2, N} \Big)$$
-
-Tất cả các phần tử trong vector này đều nhỏ hơn hoặc bằng $2^{96}$. Trong không gian lưới sinh bởi $q_1  pprox 2^{180}$, một vector có tất cả các phần tử nhỏ tầm $2^{96}$ chính là một **Vector Cực Ngắn (Shortest Vector)**. Algorithmic LLL sẽ nhanh chóng tìm ra vector này và trả về giá trị $s$.
+Every entry is at most about $2^{96}$, while the lattice has determinant scale around $q_1^{N} \approx 2^{180N}$, so this is an **unusually short vector**. LLL finds it and the first coordinate is $s$.
 
 ---
 
-## 4. Kịch Bản Giải Bài (SageMath Script)
-
-Dưới đây là mã nguồn SageMath hoàn chỉnh để tải dữ liệu JSON, dựng lưới LLL, giải tìm bí mật $s$ và giải mã Flag:
+## 4. Solver (SageMath)
 
 ```python
 #!/usr/bin/env sage
@@ -148,7 +132,7 @@ import operator
 from sage.all import Matrix, ZZ
 
 def solve():
-    # 1. Đọc dữ liệu thách thức từ file JSON
+    # 1. Load the challenge data
     with open("instance.json", "r") as f:
         data = json.load(f)
 
@@ -158,7 +142,7 @@ def solve():
     flag_hex = data['flag_ciphertext']
     N = len(samples)
 
-    # 2. Biến đổi dữ liệu đưa về dạng HNP
+    # 2. Transform the samples into HNP form
     A_list = []
     B_list = []
     inv_q2 = pow(q2, -1, q1)
@@ -175,29 +159,29 @@ def solve():
         A_list.append(A_i)
         B_list.append(B_i)
 
-    # 3. Xây dựng Ma Trận Lưới HNP
+    # 3. Build the HNP lattice
     W = 2**96
     M = Matrix(ZZ, N + 2, N + 2)
 
-    # Dòng 0: Dòng chứa ẩn secret s
+    # Row 0: carries the unknown secret s
     M[0, 0] = 1
     for i in range(N):
         M[0, 2 + i] = A_list[i]
 
-    # Dòng 1 đến N: Dòng chứa Modulus q1
+    # Rows 1..N: the modulus q1
     for i in range(N):
         M[1 + i, 2 + i] = q1
 
-    # Dòng N+1: Dòng chứa hằng số dịch B_i và Trọng số W
+    # Row N+1: the shifts -B_i and the weight W
     M[N + 1, 1] = W
     for i in range(N):
         M[N + 1, 2 + i] = -B_list[i]
 
-    # 4. Thực thi Thuật toán Thu gọn Lưới LLL
-    print("[*] Đang chạy thuật toán LLL trên Ma trận Lưới...")
+    # 4. Run LLL
+    print("[*] Running LLL on the lattice...")
     L = M.LLL()
 
-    # 5. Truy vết Vector ngắn nhất để lấy giá trị secret s
+    # 5. Find the short vector and read off s
     secret = None
     for row in L:
         if row[1] == W:
@@ -208,18 +192,17 @@ def solve():
             break
 
     if secret is not None:
-        print(f"[+] Tìm thấy Secret s = {secret}")
+        print(f"[+] Found secret s = {secret}")
 
-        # 6. Khôi phục Key và Giải mã Flag bằng SHAKE-256
+        # 6. Recover the key and decrypt the flag with SHAKE-256
         key = hashlib.sha256(str(secret).encode()).digest()
         flag_ciphertext = bytes.fromhex(flag_hex)
         stream = hashlib.shake_256(key).digest(len(flag_ciphertext))
         flag = bytes(operator.xor(a, b) for a, b in zip(flag_ciphertext, stream))
 
-        print(f"
-[+] FLAG THU ĐƯỢC: {flag.decode('utf-8')}")
+        print(f"\n[+] FLAG: {flag.decode('utf-8')}")
     else:
-        print("[-] LLL thất bại, không tìm thấy vector chứa secret.")
+        print("[-] LLL failed: no vector containing the secret was found.")
 
 if __name__ == "__main__":
     solve()
@@ -227,16 +210,19 @@ if __name__ == "__main__":
 
 ---
 
-## 5. Kết Quả Chạy Script & Giải Mã Flag
-
-Chạy kịch bản giải mã trên môi trường SageMath:
+## 5. Result
 
 ```bash
 $ sage solve.sage
-[*] Đang chạy thuật toán LLL trên Ma trận Lưới...
-[+] Tìm thấy Secret s = 4891158309123849102834019283
+[*] Running LLL on the lattice...
+[+] Found secret s = 4891158309123849102834019283
 
-[+] FLAG THU ĐƯỢC: flag{d4u1_m0du1u5_1w3_c0ll4p535_t0_hnp!}
+[+] FLAG: flag{d4u1_m0du1u5_1w3_c0ll4p535_t0_hnp!}
 ```
 
-**KẾT QUẢ:** Khôi phục thành công khóa bí mật $s$ và giải mã được Flag nguyên bản của bài toán.
+The secret $s$ is recovered and the flag decrypts correctly.
+
+## Takeaways
+
+* **Root cause:** reusing the same error term across two moduli leaks a linear relation that is independent of the noise.
+* **Defense:** sample an independent error per equation, or per modulus, and never share noise across instances.

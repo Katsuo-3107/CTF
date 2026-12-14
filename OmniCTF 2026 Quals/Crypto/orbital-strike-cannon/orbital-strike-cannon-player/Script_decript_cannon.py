@@ -219,6 +219,6 @@ def connect_and_solve(host, port):
     print(response.strip())
 
 if __name__ == "__main__":
-    HOST = "orbital-7a8bc3ee25d9.inst.omnictf.com"
+    HOST = "<instance-host>"  # instance host (expired)
     PORT = 1337
     connect_and_solve(HOST, PORT)

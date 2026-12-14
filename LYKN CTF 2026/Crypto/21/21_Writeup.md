@@ -5,7 +5,7 @@ A comprehensive walk-through on breaking a Linear Congruential Generator (LCG) w
 ## Challenge Overview
 
 * **Category:** Cryptography
-* **Target:** `nc 51.79.140.18 13470`
+* **Target:** `nc <host> <port>`
 
 ### Description
 The server presents us with a custom random number generator:
@@ -66,7 +66,7 @@ def get_modular_multiplier(t, m):
 
 def solve():
     # Connect to remote instance
-    host, port = '51.79.140.18', 13470
+    host, port = '<host>', 0  # server expired; set host and port
     conn = remote(host, port)
     
     # Fast-forward to the data sequence

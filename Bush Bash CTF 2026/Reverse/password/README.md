@@ -12,7 +12,7 @@ Flag: **bushbash{i_l0v3_C0bs}**
 
 Thông tin thu được như sau:
 
-* **Địa chỉ kết nối:** `34.40.133.67:6768` (Giao thức TCP)
+* **Địa chỉ kết nối:** `<host>:<port>` (Giao thức TCP)
 * **Tài khoản cung cấp:** Username: `admin`, Password: `password`
 * **Môi trường thiết bị:** Mô phỏng thiết bị phần cứng kết nối qua cổng USB / Serial Console.
 * **Gợi ý quan trọng từ đề bài:** "cobbled mess" (thông tin bị trộn lẫn) và "maybe something's missing?" (thiếu ký tự báo hiệu định dạng).
@@ -34,7 +34,7 @@ Từ các dữ kiện ban đầu, em đưa ra một số nhận xét quan trọn
 Khi em tiến hành chạy thử lệnh kết nối trực tiếp bằng Netcat:
 
 ```bash
-nc 34.40.133.67 6768
+nc <host> <port>
 
 ```
 
@@ -112,7 +112,7 @@ from cobs import cobs
 context.log_level = 'info'
 
 # Khởi tạo kết nối tới thiết bị mục tiêu
-io = remote('34.40.133.67', 6768)
+io = remote('<host>', 0)  # server expired; set host and port
 
 def recv_msg():
     """Hàm nhận gói tin từ server cho đến byte Sentinel \\x00 và giải mã COBS"""
@@ -167,7 +167,7 @@ Chạy script trên terminal Kali Linux thu được kết quả như sau:
 ```bash
 (base) ┌──(kali㉿kali)-[/mnt/hgfs/CYBERKNIGHT/Bush Bash CTF 2026/Reverse]
 └─$ python3 Exploit_password.py
-[+] Opening connection to 34.40.133.67 on port 6768: Done
+[+] Opening connection to <host> on port <port>: Done
 [*] Đang đọc các banner ban đầu từ thiết bị...
 Please Login
 ------------
@@ -179,7 +179,7 @@ Waiting for password...
 [+] Kết quả phản hồi từ thiết bị:
 Your flag is bushbash{i_l0v3_C0bs}
 
-[*] Closed connection to 34.40.133.67 port 6768
+[*] Closed connection to <host> port <port>
 
 ```
 

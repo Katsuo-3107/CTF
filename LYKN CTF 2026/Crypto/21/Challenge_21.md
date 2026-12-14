@@ -1,5 +1,5 @@
 # So when i nc to server its give me like this
-nc 51.79.140.18 13470
+nc <host> <port>
 
 My generator: s_{n+1} = (a*s_n + c) mod m  (a, c, m, seed all secret)
 

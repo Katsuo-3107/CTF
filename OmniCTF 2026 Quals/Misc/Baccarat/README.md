@@ -75,7 +75,7 @@ import socket
 import ssl
 import sys
 
-HOST = "baccarat-b1359a970862.inst.omnictf.com"
+HOST = "<instance-host>"
 PORT = 1337
 
 # Ánh xạ tỉ lệ thắng thực tế lấy từ tournament_stats.py

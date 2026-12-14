@@ -1,24 +1,33 @@
-# CTF Writeup: Hextrap (V1t CTF 2026)
+# Hextrap
 
-**Danh mục:** Mật mã học (Cryptography)  
+**Event:** V1T CTF 2026 · **Category:** Cryptography
+
 **Flag:** `v1t{six_twists_one_smooth_order}`
 
-## 1. Tổng quan về thử thách
-Trong thử thách này, chúng ta được cung cấp một bản mã RSA tiêu chuẩn cùng với số mũ công khai $e$ và một module $n$ rất lớn. Thoạt nhìn, thiết lập RSA có vẻ hoàn toàn bình thường. Tuy nhiên, module $n$ đã được cấu trúc một cách đặc biệt với một lỗ hổng chí mạng liên quan đến các thừa số nguyên tố $p$ và $q$ của nó.
+## 1. Overview
 
-## 2. Lỗ hổng toán học
-Chính nội dung của flag (`six_twists_one_smooth_order`) đã tiết lộ điểm yếu toán học cốt lõi. Các thừa số nguyên tố của $n$ được tạo ra sao cho một đường cong elliptic xác định trên trường hữu hạn $\mathbb{F}_p$ có một **bậc trơn (smooth order)**. Điều này nghĩa là số lượng các điểm trên đường cong là tích của nhiều số nguyên tố nhỏ.
+We get a standard-looking RSA ciphertext together with the public exponent $e$ and a large modulus $n$. At first glance the setup looks normal, but $n$ was built in a special way that leaves a fatal weakness in its prime factors $p$ and $q$.
 
-Khi bậc của một đường cong elliptic là trơn bậc $B$ ($B$-smooth), chúng ta có thể khai thác nó bằng **Phương pháp Phân tích thừa số bằng Đường cong Elliptic của Lenstra (ECM)**. Bằng cách nhân một điểm trên đường cong với một vô hướng là hợp số lớn (tích của các số nguyên tố nhỏ), phép nhân vô hướng sẽ chạm tới "điểm vô cực" theo modulo $p$, nhưng *không* chạm theo modulo $q$.
+## 2. The mathematical flaw
 
-Bởi vì phép cộng điểm trên đường cong elliptic đòi hỏi phải tìm nghịch đảo modulo của mẫu số của độ dốc, phép toán này sẽ thất bại chính xác tại thời điểm chúng ta chạm tới điểm vô cực đối với một trong các thừa số nguyên tố. Sự thất bại này xảy ra vì $\gcd(\text{mẫu số}, n)$ sẽ trả về chính thừa số nguyên tố $p$!
+The flag itself (`six_twists_one_smooth_order`) gives away the weakness. The primes of $n$ were generated so that an elliptic curve over the finite field $\mathbb{F}_p$ has a **smooth order**: the number of points on the curve is a product of many small primes.
 
-## 3. Chiến lược khai thác (Ý tưởng thuật toán)
-Thay vì phụ thuộc vào các thư viện toán học nặng nề bên ngoài như SageMath, chúng ta có thể xây dựng một giải pháp gọn nhẹ bằng Python thuần theo các bước sau:
+When the order of an elliptic curve is $B$-smooth, **Lenstra's Elliptic Curve Method (ECM)** applies. Multiply a point on the curve by a large scalar that is a product of small prime powers: the scalar multiplication reaches the "point at infinity" modulo $p$ but *not* modulo $q$.
 
-1. **Tạo Hệ số nhân Trơn (Smooth Multiplier):** Tính toán một số vô hướng lớn $M$ bằng cách nhân tất cả các lũy thừa của số nguyên tố lên đến một giới hạn nhất định (ví dụ: $2^{15}$).
-2. **Xác định Đường cong Elliptic:** Sử dụng các đường cong có dạng $y^2 = x^3 + D$ và thử các giá trị tuần tự của $D$.
-3. **Thiết lập Nghịch đảo Cửa sập (The Trapdoor Inverse):** Định nghĩa lại hàm tìm nghịch đảo modulo phục vụ cho phép cộng điểm. Thay vì chỉ báo lỗi khi xảy ra phép chia cho 0, hàm này sẽ liên tục kiểm tra xem $1 < \gcd(\text{mẫu số}, n) < n$ có đúng không. Ngay khi điều kiện này thỏa mãn, thuật toán sẽ lập tức "bắt" lấy và trả về thừa số nguyên tố $p$.
-4. **Giải mã:** Ngay sau khi tìm ra $p$, chúng ta dễ dàng tính toán $q = n / p$ và số phi Euler $\phi = (p-1)(q-1)$. Từ đó, tính toán số mũ bí mật $d$ và giải mã bản mã PKCS1_OAEP để lấy flag.
-WriteupHexTrap.md
-4 KB
+Point addition requires a modular inverse of the slope's denominator. At the exact moment one prime hits the point at infinity, that inversion fails, and $\gcd(\text{denominator}, n)$ returns the prime factor $p$ itself.
+
+## 3. Exploitation strategy
+
+Instead of relying on heavy external math libraries such as SageMath, a lightweight pure-Python solution works:
+
+1. **Build a smooth multiplier.** Compute a large scalar $M$ as the product of all prime powers up to a bound (for example $2^{15}$).
+2. **Pick curves.** Use curves of the form $y^2 = x^3 + D$ and try successive values of $D$.
+3. **Set the trapdoor inverse.** Redefine the modular inverse used in point addition. Instead of just raising an error on a failed inversion, check whether $1 < \gcd(\text{denominator}, n) < n$. As soon as it holds, catch it and return the factor $p$.
+4. **Decrypt.** Once $p$ is known, compute $q = n / p$ and $\phi = (p-1)(q-1)$, derive the private exponent $d$, and decrypt the PKCS1_OAEP ciphertext to get the flag.
+
+Solver: [`ScriptHexTrap.py`](./ScriptHexTrap.py)
+
+## Takeaways
+
+* **Root cause:** primes chosen so that a related group order is smooth. Smooth group orders are what make ECM (and Pollard's $p-1$) efficient.
+* **Defense:** generate RSA primes with a vetted library; never construct them with structure.

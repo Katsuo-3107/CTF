@@ -1,40 +1,36 @@
-# Borrowed Memory - BDSec CTF 2026 - Reverse Engineering
+# Borrowed Memory
 
-Tool: Detect It Easy, IDA Pro / Ghidra, Python 3
+**Event:** BDSec CTF 2026 · **Category:** Reverse Engineering · **Tools:** Detect It Easy, IDA Pro / Ghidra, Python 3
 
-Flag: **BDSEC{p01nt3rs_l13_bUt_0ffs3ts_r3m3mb3r}**
+**Flag:** `BDSEC{p01nt3rs_l13_bUt_0ffs3ts_r3m3mb3r}`
 
 ---
 
-## 1. Xác Định Cấu Trúc File
+## 1. File triage
 
-Đầu tiên, em sử dụng công cụ **Detect It Easy (DIE)** để phân tích sơ bộ file thực thi `borrowed_memory.bdsec` nhằm xác định định dạng, kiến trúc và các cơ chế bảo vệ trước khi tiến hành phân tích mã nguồn.
+I first ran **Detect It Easy (DIE)** on `borrowed_memory.bdsec` to learn its format, architecture and protections before reading any code.
 
-Kết quả thu được như sau:
-
-* **Định dạng file:** ELF64 (Executable and Linkable Format 64-bit)
-* **Kiến trúc:** AMD64 (x86-64)
-* **Loại chương trình:** Console Application / Dynamically Linked
-* **Hệ điều hành mục tiêu:** GNU/Linux 64-bit
+* **Format:** ELF64
+* **Architecture:** AMD64 (x86-64)
+* **Type:** console application, dynamically linked
+* **Target OS:** GNU/Linux 64-bit
 * **Compiler:** GCC / Clang
-* **Bảo vệ:** Stack Canary (`__readfsqword(0x28u)`), NX (No-Execute) Enabled, PIE (Position Independent Executable)
-* **Thông tin bổ sung:** File không bị nén hay mã hóa bởi các công cụ packer như UPX.
+* **Protections:** stack canary (`__readfsqword(0x28u)`), NX enabled, PIE
+* **Packing:** none (no UPX or similar)
 
 <img width="905" height="657" alt="image" src="https://github.com/user-attachments/assets/20fe204e-7f6d-41af-b001-79a661db56a2" />
 
-### Nhận xét
+### Notes
 
-Từ kết quả phân tích có thể đưa ra một số nhận xét:
-
-* Chương trình được biên dịch cho hệ điều hành Linux trên kiến trúc **64-bit**, thao tác truyền tham số sẽ tuân theo System V AMD64 ABI (rdi, rsi, rdx, rcx, r8, r9).
-* Chương trình có sử dụng **Stack Canary** để chống tràn bộ đệm tại biến `v55`.
-* File không dùng packer/protector nên có thể đưa trực tiếp vào **IDA Pro** hoặc **Ghidra** để decompile và đọc mã giả C.
+* 64-bit Linux, so arguments follow the System V AMD64 ABI (rdi, rsi, rdx, rcx, r8, r9).
+* A stack canary protects the buffer `v55`.
+* No packer, so the binary can go straight into **IDA Pro** or **Ghidra** for decompilation.
 
 ---
 
-## 2. Chạy Thử Phần Mềm
+## 2. Running it
 
-Khi em chạy thử chương trình `./borrowed_memory.bdsec` trên Terminal, giao diện in ra một banner ASCII art và yêu cầu nhập dữ liệu:
+`./borrowed_memory.bdsec` prints an ASCII banner and waits for input:
 
 ```text
         _________________________________________
@@ -49,30 +45,28 @@ Khi em chạy thử chương trình `./borrowed_memory.bdsec` trên Terminal, gi
 
 Return what was borrowed.
 > 
-
 ```
 
-Khi em thử nhập một chuỗi bất kỳ hoặc một số ngẫu nhiên, chương trình ngay lập tức phản hồi:
+Any arbitrary string or number gets an immediate reply:
 
 ```text
 rejected
-
 ```
 
-### Nhận xét ban đầu
+### First impressions
 
-* Banner `0x???? -> 0x???? -> 0x????` gợi ý về một cấu trúc **Danh sách liên kết (Linked List)** hoặc chuỗi các địa chỉ con trỏ bộ nhớ.
-* Thông điệp *"Return what was borrowed"* yêu cầu chúng ta phải trả lại đúng chuỗi địa chỉ bộ nhớ theo thứ tự liên kết mà chương trình đã tạo ra.
+* The banner `0x???? -> 0x???? -> 0x????` hints at a **linked list**, a chain of memory pointers.
+* "Return what was borrowed" suggests we must return the exact sequence of addresses, in link order, that the program built.
 
 ---
 
-## 3. Phân Tích Chi Tiết Luồng Thực Thi (Reverse Engineering)
+## 3. Reversing the control flow
 
-Đưa file vào **IDA Pro**, em thu được đoạn mã giả C ở hàm `main` với các giai đoạn chính như sau:
+In **IDA Pro**, `main` decompiles into these stages.
 
-### Giai đoạn 1: Khởi tạo vùng nhớ PRNG (`byte_555555558080`)
+### Stage 1: fill the PRNG buffer (`byte_555555558080`)
 
-Chương trình tạo một mảng bộ nhớ đệm gồm 2048 byte (`0x800` bytes) bằng thuật toán sinh số giả ngẫu nhiên (PRNG) với seed ban đầu `-1847521883`:
+The program fills a 2048-byte (`0x800`) buffer with a PRNG seeded with `-1847521883`:
 
 ```c
 v5 = -1847521883;
@@ -84,26 +78,24 @@ do
   byte_555555558080[v4++] = v5 >> 11;
 }
 while ( v4 != 2048 );
-
 ```
 
-### Giai đoạn 2: Khởi tạo các Node ẩn trong Memory Pool
+### Stage 2: plant hidden nodes in the memory pool
 
-Sau vòng lặp PRNG, chương trình ghi đè liên tiếp các giá trị `byte`, `word`, `dword` vào các offset cụ thể bên trong mảng `byte_555555558080`:
+After the PRNG loop, the program overwrites specific offsets of `byte_555555558080` with `byte`, `word` and `dword` values:
 
 ```c
 word_5555555580A0 = 32149;
 word_555555558224 = 5879;
 byte_555555558226 = 91;
 ...
-
 ```
 
-Mặc dù IDA decompile thành các biến toàn cục riêng lẻ (`word_...`, `byte_...`), thực chất đây là việc khởi tạo thủ công các trường (fields) của từng **Node** thuộc danh sách liên kết được đặt ẩn bên trong bộ nhớ đệm 2048 byte.
+IDA shows these as separate globals (`word_...`, `byte_...`), but they are really the fields of **nodes** of a linked list hidden inside the 2048-byte buffer.
 
-### Giai đoạn 3: Kiểm tra định dạng Input từ người dùng
+### Stage 3: validating the input
 
-Chương trình thực hiện vòng lặp `do-while` bắt người dùng nhập vào các giá trị:
+A `do-while` loop reads values from the user:
 
 ```c
 v16 = strtoul(v10, &endptr, 0);
@@ -116,45 +108,39 @@ LABEL_8:
 }
 *(_WORD *)v8 = v18;
 v8 += 2;
-
 ```
 
-Đoạn mã trên cho thấy:
+This shows that:
 
-1. Dữ liệu nhập vào được chuyển thành số bằng `strtoul` (chấp nhận cả dạng Hex `0x...` lẫn Decimal).
-2. Kiểm tra điều kiện: $v18 - 0x4000 \le 0x7FF$. Điều này ép buộc mọi địa chỉ do người dùng nhập vào phải thuộc vùng nhớ ảo từ **`0x4000` đến `0x47FF**`.
-3. Công thức ánh xạ địa chỉ:
+1. Input is parsed with `strtoul` (hex `0x...` and decimal are both accepted).
+2. The check `v18 - 0x4000 <= 0x7FF` forces every address into the virtual range **`0x4000` to `0x47FF`**.
+3. Address mapping: `input_address = 0x4000 + offset (v25)`.
 
-{Input Address} = 0x4000 + {Offset} (v25)
+### Stage 4: walking the list and checking checksums
 
+The first node's offset is
 
+```text
+v25 = word_5555555580A0 XOR 0x7C31 = 32149 XOR 0x7C31 = 0x01A4
+```
 
-### Giai đoạn 4: Vòng lặp duyệt Danh sách liên kết & Kiểm tra Checksum
+At each node `v25` the program:
 
-Chương trình bắt đầu duyệt node đầu tiên tại offset:
+1. **Matches the address:** compares the user's address with `v25 + 0x4000`.
+2. **Determines the node type (`v28`):** `v28 = byte[v25] XOR (v25 >> 3)`.
+3. **Computes the next node (`v34`):**
+   * **Type 0 (`0xC0`):** rotate (`__ROL2__`) and bitwise-NOT the data at offsets `v25+5`, `v25+6`.
+   * **Type 1 (`0xC1`):** non-linear lookup into the PRNG array combined with a multiplication by `4919` and the constant `0xA55A`.
+   * **Type 2 (`0xC2`):** XOR the data at offsets `v25+2`, `v25+3` with the state variable `v22`.
+   * **Type 3 (`0xC3`):** add the state variable `v48` to the offset `v25`.
+4. **Verifies a checksum (`v35`):** compared with the two signature bytes at `[v25 + 8]` and `[v25 + 9]`. A mismatch prints `rejected`.
+5. **Updates the key state:** each step updates `v26`, `v23`, `v22`, `v48` and writes into the arrays `v52`, `v53`.
 
+The loop runs exactly 12 times, until `v22 == 0xB223` and the next offset `v34 == 0xFFFF` (the NULL pointer).
 
-v25 = {word\_5555555580A0} \oplus 0x7C31 = 32149 \oplus 0x7C31 = 0x01A4
+### Stage 5: decrypting the flag
 
-Tại mỗi node $v25$:
-
-1. **Khớp địa chỉ nhập:** So sánh địa chỉ người dùng nhập với $v25 + 0x4000$.
-2. **Xác định loại Node ($v28$):** Tính $v28 = \text{byte}[v25] \oplus (v25 \gg 3)$.
-3. **Tính toán Node tiếp theo ($v34$):**
-* **Loại 0 (`0xC0`):** Xoay bit (`__ROL2__`) và lấy đảo bit (`~`) dữ liệu tại offset $v25+5, v25+6$.
-* **Loại 1 (`0xC1`):** Tra cứu phi tuyến vào mảng PRNG kết hợp phép nhân `4919` và constant `0xA55A`.
-* **Loại 2 (`0xC2`):** XOR dữ liệu tại offset $v25+2, v25+3$ với biến trạng thái `v22`.
-* **Loại 3 (`0xC3`):** Cộng offset $v25$ với biến trạng thái `v48`.
-
-
-4. **Kiểm tra Checksum ($v35$):** Tính giá trị checksum $v35$ và so sánh với 2 byte chữ ký lưu tại $[v25 + 8]$ và $[v25 + 9]$. Nếu không trùng khớp, chương trình sẽ báo `rejected`.
-5. **Cập nhật Key:** Mỗi bước duyệt sẽ cập nhật các biến mã hóa `v26`, `v23`, `v22`, `v48` và ghi lại vào mảng `v52`, `v53`.
-
-Vòng lặp chạy đúng 12 lần cho đến khi $v22 == 0xB223$ và offset tiếp theo $v34 == 0xFFFF$ (con trỏ NULL).
-
-### Giai đoạn 5: Giải mã Flag
-
-Nếu cả 12 địa chỉ nhập vào đều chính xác, chương trình sẽ kết hợp các địa chỉ đã nhập (`v50`), mảng key tích lũy (`v52`, `v53`) và mảng dữ liệu tĩnh `byte_555555556220` để giải mã từng ký tự của flag:
+If all 12 addresses are correct, the program combines the entered addresses (`v50`), the accumulated key arrays (`v52`, `v53`) and the static array `byte_555555556220` to decrypt each flag character:
 
 ```c
 do
@@ -165,16 +151,15 @@ do
   putc(v50[2 * ((v45 + 3) % 12)] ^ v46, stdout);
 }
 while ( v44 != 40 );
-
 ```
 
 ---
 
-## 4. Giải Bài & Lấy Flag
+## 4. Solving
 
-Để giải bài này, em viết một script Python mô phỏng lại toàn bộ quá trình khởi tạo mảng PRNG, ghi đè byte dữ liệu và thuật toán chuyển trạng thái để tự động tìm ra chuỗi 12 địa chỉ node.
+I wrote a Python script that reproduces the whole initialization (PRNG buffer, byte patches) and the state-transition logic, so the 12 node addresses fall out automatically.
 
-### Script Solver (`solve.py`)
+### Solver (`solve.py`)
 
 ```python
 #!/usr/bin/env python3
@@ -187,7 +172,7 @@ def rol2(val, count):
     val &= 0xFFFF
     return ((val << count) | (val >> (16 - count))) & 0xFFFF
 
-# 1. Khởi tạo mảng PRNG 2048 bytes
+# 1. Rebuild the 2048-byte PRNG buffer
 BASE = 0x555555558080
 v5 = -1847521883 & 0xFFFFFFFF
 buf = bytearray(2048)
@@ -199,7 +184,7 @@ for v4 in range(2048):
     v5 = u32(u32(32 * temp) ^ temp)
     buf[v4] = (v5 >> 11) & 0xFF
 
-# Hàm hỗ trợ ghi đè dữ liệu bộ nhớ
+# Helpers that overwrite bytes/words/dwords in the buffer
 def set_w(addr, val):
     off = addr - BASE
     buf[off] = val & 0xFF
@@ -213,7 +198,7 @@ def set_d(addr, val):
     for i in range(4):
         buf[off+i] = (val >> (8*i)) & 0xFF
 
-# 2. Patch dữ liệu bộ nhớ theo đúng file C
+# 2. Apply the same patches the decompiled C performs
 set_w(0x5555555580A0, 32149)
 set_w(0x555555558224, 5879)
 set_w(0x55555555822B, -24901)
@@ -284,7 +269,7 @@ set_w(0x555555558212, -18085)
 set_w(0x555555558217, 11715)
 set_b(0x555555558219, -39)
 
-# 3. Duyệt danh sách liên kết để tìm 12 địa chỉ
+# 3. Walk the linked list to recover the 12 addresses
 v22 = (-16657) & 0xFFFF
 v48 = 23130 & 0xFFFFFFFF
 v25 = 32149 ^ 0x7C31
@@ -322,15 +307,15 @@ for step in range(12):
     v48 = (high_v48 << 16) | low_v48
     v25 = v34
 
-print("Dãy 12 địa chỉ cần nhập:")
+print("The 12 addresses to enter:")
 for i, addr in enumerate(inputs, 1):
     print(f"Node {i:2d}: {addr}")
 
 ```
 
-Kết quả thu được chuỗi 12 địa chỉ:
+The 12 recovered addresses:
 
-| Bước | Offset ($v25$) | Địa chỉ cần nhập (Hex) |
+| Step | Offset (`v25`) | Address to enter |
 | --- | --- | --- |
 | **1** | `0x01a4` | `0x41a4` |
 | **2** | `0x02f0` | `0x42f0` |
@@ -347,16 +332,15 @@ Kết quả thu được chuỗi 12 địa chỉ:
 
 <img width="1280" height="1295" alt="image" src="https://github.com/user-attachments/assets/cbfaa965-407f-4a37-af0a-361516ab7de9" />
 
-### Thực thi lấy Flag
+### Getting the flag
 
-Sử dụng lệnh `printf` pipe chuỗi 12 địa chỉ vào chương trình:
+Pipe the 12 addresses into the program with `printf`:
 
 ```bash
 printf "0x41a4\n0x42f0\n0x4143\n0x436c\n0x421d\n0x44a8\n0x40f6\n0x455b\n0x4317\n0x468c\n0x425a\n0x473d\n" | ./borrowed_memory.bdsec
-
 ```
 
-Kết quả chương trình chấp nhận cả 12 địa chỉ và in ra flag:
+The program accepts all 12 addresses and prints the flag:
 
 ```text
         _________________________________________
@@ -371,9 +355,13 @@ Kết quả chương trình chấp nhận cả 12 địa chỉ và in ra flag:
 
 Return what was borrowed.
 > > > > > > > > > > > > [+] BDSEC{p01nt3rs_l13_bUt_0ffs3ts_r3m3mb3r}
-
 ```
 
 <img width="1452" height="351" alt="image" src="https://github.com/user-attachments/assets/0845542e-5c4d-4627-ab75-42d68f7f4498" />
 
-**Flag thu được:** **`BDSEC{p01nt3rs_l13_bUt_0ffs3ts_r3m3mb3r}`**
+**Flag:** `BDSEC{p01nt3rs_l13_bUt_0ffs3ts_r3m3mb3r}`
+
+## Takeaways
+
+* A "linked list" in a stripped binary often appears in the decompiler as a pile of unrelated globals. Recognizing that they are fields of one structure unlocks the whole challenge.
+* When the checker is deterministic and self-contained, re-implement it in Python instead of fighting it in the debugger.
